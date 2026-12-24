@@ -2,6 +2,37 @@
 
 All notable changes to zylos-wechat will be documented in this file.
 
+## [0.4.0] - 2026-12-02
+
+### Added
+- Session groups for multi-session Core: each private chat (bot account and
+  WeChat user) gets its own Core session group, `dm-<account>:<user>` with the
+  single `@` in the user id written as `:`. The group is passed only when
+  `c4-receive-options.json` lists `--session-group`; on an older Core,
+  c4-receive gets the same arguments as before. An endpoint that cannot be
+  mapped is not sent to Core and the user is asked to try again later (#27)
+- `scripts/session-group.js <endpoint>` prints the session group of an
+  endpoint, for the scheduler (#27)
+
+### Changed
+- c4-receive rejections are handled by whether Core stored the message: a
+  stored message gets no reply, an unstored one asks the user to try again
+  later, and an unknown outcome says the message may not have arrived. Core's
+  error text goes only to the log, and typing stops whenever no answer will
+  follow (#27)
+- c4-receive is retried only when the process never started; any other
+  failure is no longer retried, since a retry could store a message twice (#27)
+
+### Fixed
+- Message text containing NUL bytes is delivered with the NUL bytes removed;
+  other c4-receive argument errors are reported and the user is asked to try
+  again later (#27)
+- An idle account no longer rewrites `accounts/<id>.sync.json` on every poll
+  or `accounts/<id>.runtime.json` every minute; both are written only when
+  their content changes, and `updatedAt` now means the last content change (#28)
+- Temp files left by an interrupted atomic write in `accounts/` are removed at
+  startup when their writer is gone or they are older than 10 minutes (#28)
+
 ## [0.3.2] - 2026-07-27
 
 ### Fixed

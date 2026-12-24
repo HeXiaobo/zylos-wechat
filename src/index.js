@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { ensureDirs, getConfig, paths, stopWatching, watchConfig } from './lib/config.js';
 import { createLogger } from './lib/logger.js';
-import { sendToC4 } from './lib/bridge.js';
+import { dispatchInbound, sendTextNotice } from './lib/inbound-dispatch.js';
 import { AccountManager } from './lib/account-manager.js';
 import { ContextTokenStore } from './lib/context-tokens.js';
 import { TypingManager } from './lib/typing.js';
@@ -79,7 +79,8 @@ const inboundHandler = createInboundHandler({
   runtimeHealth,
   getLogger: () => logger,
   getConfig: () => runtimeConfig,
-  sendToC4,
+  dispatchInbound,
+  sendTextNotice,
   getClient: (normalizedId) => manager.getClient(normalizedId),
   getTypingManager: (accountId) => typingManagers.get(accountId),
   isDmAllowed,

@@ -12,12 +12,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createInboundHandler } from '../src/lib/inbound-handler.js';
 import { RuntimeHealthStore } from '../src/lib/runtime-health-store.js';
+import { dispatchInbound as realDispatchInbound } from '../src/lib/inbound-dispatch.js';
 
 const ACCOUNT_ID = 'acct-raw@im.bot';
 const NORMALIZED_ID = 'acct-normalized';
@@ -55,17 +56,18 @@ function captureLogger() {
   };
 }
 
-function makeHandler({ runtimeHealth, logger, sent, allow = () => true }) {
+function makeHandler({ runtimeHealth, logger, sent, allow = () => true, client = null, typingMgr, dispatchInbound }) {
   return createInboundHandler({
     runtimeHealth,
     getLogger: () => logger,
     getConfig: () => ({ c4ReceiveScript: '/tmp/c4-receive.js' }),
-    sendToC4: async (payload) => {
+    dispatchInbound: dispatchInbound || (async (payload) => {
       sent.push(payload);
-      return '{"ok":true}';
-    },
-    getClient: () => null,
-    getTypingManager: () => undefined,
+      return { outcome: 'sent', notice: null };
+    }),
+    sendTextNotice: async ({ text }) => client?.sendMessage({ item_list: [{ type: 1, text_item: { text } }] }),
+    getClient: () => client,
+    getTypingManager: () => typingMgr,
     isDmAllowed: allow,
     mediaDir: '/tmp/does-not-matter',
     latestContextState: () => ({ replyability: 'replyable', lastContextAt: '2026-11-20T00:00:00.000Z' }),
@@ -93,7 +95,7 @@ test('a message still reaches C4 when the runtime.json write fails with ENOSPC',
   await handler.handleMessages([textMessage('m-1', 'disk full')], ACCOUNT_ID, NORMALIZED_ID);
 
   assert.equal(sent.length, 1, 'the message must be delivered to C4');
-  assert.equal(sent[0].channel, 'wechat');
+  assert.equal(sent[0].scriptPath, '/tmp/c4-receive.js');
   assert.equal(sent[0].endpoint, `${NORMALIZED_ID}|to:${USER_ID}`);
   assert.match(sent[0].content, /disk full/);
   // The failure stays visible, once, with the error name.
@@ -119,10 +121,10 @@ test('delivery is ordered before the state write', async (t) => {
     runtimeHealth,
     getLogger: () => logger,
     getConfig: () => ({ c4ReceiveScript: '/tmp/c4-receive.js' }),
-    sendToC4: async (payload) => {
-      order.push('sendToC4');
+    dispatchInbound: async (payload) => {
+      order.push('dispatchInbound');
       sent.push(payload);
-      return '{"ok":true}';
+      return { outcome: 'sent', notice: null };
     },
     getClient: () => null,
     getTypingManager: () => undefined,
@@ -133,9 +135,38 @@ test('delivery is ordered before the state write', async (t) => {
 
   await handler.handleMessages([textMessage('m-order')], ACCOUNT_ID, NORMALIZED_ID);
 
-  assert.deepEqual(order, ['sendToC4', 'upsert']);
+  assert.deepEqual(order, ['dispatchInbound', 'upsert']);
   assert.equal(sent.length, 1);
   assert.equal((await runtimeHealth.load(NORMALIZED_ID)).lastInboundAt !== null, true);
+});
+
+test('a rejected delivery stops typing and sends the supplied notice', async (t) => {
+  const dataDir = makeDataDir(t);
+  const runtimeHealth = fullDiskHealthStore(dataDir);
+  const { logger } = captureLogger();
+  const events = [];
+  const client = { sendMessage: async (payload) => { events.push(`notice:${payload.item_list[0].text_item.text}`); return { ret: 0 }; } };
+  const typingMgr = {
+    startTyping: async () => events.push('start'),
+    stopTyping: async () => events.push('stop'),
+  };
+  const handler = makeHandler({
+    runtimeHealth,
+    logger,
+    sent: [],
+    client,
+    typingMgr,
+    dispatchInbound: async ({ stopTyping, sendNotice }) => {
+      stopTyping();
+      await sendNotice('try again later');
+      return { outcome: 'not_stored', notice: 'try again later' };
+    },
+  });
+
+  await handler.handleMessages([textMessage('m-rejected')], ACCOUNT_ID, NORMALIZED_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(events, ['start', 'stop', 'notice:try again later']);
 });
 
 test('one failed state write does not stop the rest of the batch', async (t) => {
@@ -162,6 +193,38 @@ test('one failed state write does not stop the rest of the batch', async (t) => 
   assert.deepEqual(lines.error, []);
 });
 
+test('inbound dispatch passes session groups only to a multi-session Core', async (t) => {
+  const dataDir = makeDataDir(t);
+  const scriptPath = join(dataDir, 'c4-receive.js');
+  const callLog = join(dataDir, 'calls.jsonl');
+  writeFileSync(scriptPath, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(callLog)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write('{"ok":true}');`);
+  const runtimeHealth = new RuntimeHealthStore(dataDir);
+  const { logger } = captureLogger();
+  const handler = createInboundHandler({
+    runtimeHealth,
+    getLogger: () => logger,
+    getConfig: () => ({ c4ReceiveScript: scriptPath }),
+    dispatchInbound: realDispatchInbound,
+    getClient: () => null,
+    getTypingManager: () => undefined,
+    isDmAllowed: () => true,
+    mediaDir: dataDir,
+    latestContextState: () => ({ replyability: 'replyable', lastContextAt: null }),
+  });
+
+  writeFileSync(join(dataDir, 'c4-receive-options.json'), JSON.stringify({ options: { '--session-group': { takesValue: true } } }));
+  await handler.handleMessages([textMessage('m-multi')], ACCOUNT_ID, NORMALIZED_ID);
+  writeFileSync(join(dataDir, 'c4-receive-options.json'), JSON.stringify({ options: {} }));
+  await handler.handleMessages([textMessage('m-old')], ACCOUNT_ID, NORMALIZED_ID);
+
+  const calls = readdirSync(dataDir).includes('calls.jsonl')
+    ? readFileSync(callLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    : [];
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].slice(-2), ['--session-group', `dm-${NORMALIZED_ID}:${USER_ID.replace('@', ':')}`]);
+  assert.equal(calls[1].includes('--session-group'), false);
+});
+
 test('messages are still deduplicated across batches when the state write fails', async (t) => {
   const dataDir = makeDataDir(t);
   const runtimeHealth = fullDiskHealthStore(dataDir);
@@ -176,7 +239,7 @@ test('messages are still deduplicated across batches when the state write fails'
   assert.equal(sent.length, 1);
 });
 
-test('a C4 failure is logged and still does not throw when the state write also fails', async (t) => {
+test('a rejected delivery stays contained when the state write also fails', async (t) => {
   const dataDir = makeDataDir(t);
   const runtimeHealth = fullDiskHealthStore(dataDir);
   const { lines, logger } = captureLogger();
@@ -184,8 +247,10 @@ test('a C4 failure is logged and still does not throw when the state write also 
     runtimeHealth,
     getLogger: () => logger,
     getConfig: () => ({ c4ReceiveScript: '/tmp/c4-receive.js' }),
-    sendToC4: async () => {
-      throw new Error('c4 receive failed');
+    dispatchInbound: async ({ stopTyping, sendNotice }) => {
+      stopTyping?.();
+      if (sendNotice) await sendNotice('please retry');
+      return { outcome: 'not_stored', notice: 'please retry' };
     },
     getClient: () => null,
     getTypingManager: () => undefined,
@@ -196,8 +261,7 @@ test('a C4 failure is logged and still does not throw when the state write also 
 
   await handler.handleMessages([textMessage('m-c4-fail')], ACCOUNT_ID, NORMALIZED_ID);
 
-  assert.equal(lines.error.length, 1);
-  assert.match(lines.error[0], /C4 dispatch failed/);
+  assert.deepEqual(lines.error, []);
   assert.equal(lines.warn.length, 1);
   assert.match(lines.warn[0], /ENOSPC/);
 });
