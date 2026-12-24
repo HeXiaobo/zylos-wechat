@@ -15,6 +15,7 @@ import {
   formatInboundContent,
   pickInboundMediaItem,
 } from './inbound-media.js';
+import { dispatchInbound as defaultDispatchInbound, sendTextNotice as defaultSendTextNotice } from './inbound-dispatch.js';
 
 const DEDUPE_MAX = 10_000;
 
@@ -49,7 +50,8 @@ export async function safeRuntimeHealthWrite(runtimeHealth, logger, normalizedId
  * @param {object} deps.runtimeHealth - RuntimeHealthStore (or compatible)
  * @param {() => object} deps.getLogger
  * @param {() => object} deps.getConfig
- * @param {(payload: object) => Promise<string>} deps.sendToC4
+ * @param {typeof defaultDispatchInbound} [deps.dispatchInbound]
+ * @param {typeof defaultSendTextNotice} [deps.sendTextNotice]
  * @param {(normalizedId: string) => object | null} deps.getClient
  * @param {(accountId: string) => object | undefined} deps.getTypingManager
  * @param {(userId: string) => boolean} deps.isDmAllowed
@@ -61,7 +63,8 @@ export function createInboundHandler(deps) {
     runtimeHealth,
     getLogger,
     getConfig,
-    sendToC4,
+    dispatchInbound = defaultDispatchInbound,
+    sendTextNotice = defaultSendTextNotice,
     getClient,
     getTypingManager,
     isDmAllowed,
@@ -106,25 +109,33 @@ export function createInboundHandler(deps) {
       ? formatInboundContent(msg, mediaResult)
       : `[WeChat DM] ${fromUserId} said: ${text}`;
 
+    if (!fromUserId) {
+      logger.warn(`message ${String(msg.message_id || msg.seq || '')} has no from_user_id; it cannot be mapped to a session group or answered`);
+    }
+
     const typingMgr = getTypingManager(accountId);
     if (typingMgr && fromUserId) {
       typingMgr.startTyping(fromUserId, msg.context_token).catch(() => {});
     }
 
-    try {
-      await sendToC4({
-        scriptPath: getConfig().c4ReceiveScript,
-        channel: 'wechat',
-        endpoint,
-        content,
-        logger,
-      });
-    } catch (err) {
-      logger.error('C4 dispatch failed:', err.message);
-      if (typingMgr && fromUserId) {
-        typingMgr.stopTyping(fromUserId).catch(() => {});
-      }
-    }
+    await dispatchInbound({
+      scriptPath: getConfig().c4ReceiveScript,
+      endpoint,
+      content,
+      logger,
+      stopTyping: typingMgr && fromUserId
+        ? () => { typingMgr.stopTyping(fromUserId).catch(() => {}); }
+        : undefined,
+      sendNotice: client && fromUserId
+        ? (text) => sendTextNotice({
+            client,
+            toUserId: fromUserId,
+            contextToken: msg.context_token,
+            text,
+            logger,
+          })
+        : undefined,
+    });
   }
 
   function recordInbound(normalizedId, accountId, receivedAt) {
