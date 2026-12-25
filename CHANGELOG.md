@@ -2,6 +2,17 @@
 
 All notable changes to zylos-wechat will be documented in this file.
 
+## [0.4.101] - 2026-12-25
+
+Based on official v0.4.0 (`b5734d9f`).
+
+### Changed
+
+- Inbound messages are delivered to Core before the runtime state file is
+  written, so a failed state write (for example a full disk) no longer blocks
+  delivery.
+- The upgrade source in `SKILL.md` points to this fork.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added
