@@ -145,7 +145,7 @@ test('a rejected delivery stops typing and sends the supplied notice', async (t)
   const runtimeHealth = fullDiskHealthStore(dataDir);
   const { logger } = captureLogger();
   const events = [];
-  const client = { sendMessage: async (payload) => { events.push(`notice:${payload.item_list[0].text_item.text}`); return { ret: 0 }; } };
+  const client = { sendMessage: async (payload) => { events.push(`notice:${payload.item_list[0].text_item.text}`); return { ret: 0, message_id: 123 }; } };
   const typingMgr = {
     startTyping: async () => events.push('start'),
     stopTyping: async () => events.push('stop'),
