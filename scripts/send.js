@@ -25,6 +25,7 @@ import { AccountStore } from '../src/lib/account-store.js';
 import { ContextTokenStore } from '../src/lib/context-tokens.js';
 import { getConfig } from '../src/lib/config.js';
 import { uploadMedia, MEDIA_TYPE } from '../src/lib/media-upload.js';
+import { getSendResultError } from '../src/lib/send-result.js';
 
 const DATA_DIR = process.env.ZYLOS_WECHAT_DATA_DIR
   || join(process.env.HOME || '', 'zylos/components/wechat');
@@ -193,8 +194,14 @@ async function main() {
       item_list: [mediaItem],
     });
 
-    if (resp.ret !== undefined && resp.ret !== 0) {
+    const sendError = getSendResultError(resp);
+    if (sendError === 'api') {
       console.error(`WeChat API error: ret=${resp.ret} errcode=${resp.errcode} errmsg=${resp.errmsg}`);
+      process.exit(1);
+    }
+    if (sendError === 'not_delivered') {
+      await stopTypingViaAdmin(to);
+      console.error('ERR_WECHAT_NOT_DELIVERED: API returned success without a message_id; treating as not delivered. Segment 1 of 1. Do not retry automatically. Do not tell the same recipient via WeChat; use another channel to notify the responsible person.');
       process.exit(1);
     }
   } else {
@@ -216,8 +223,14 @@ async function main() {
         item_list: [{ type: 1, text_item: { text: chunks[i] } }],
       });
 
-      if (resp.ret !== undefined && resp.ret !== 0) {
+      const sendError = getSendResultError(resp);
+      if (sendError === 'api') {
         console.error(`WeChat API error: ret=${resp.ret} errcode=${resp.errcode} errmsg=${resp.errmsg}`);
+        process.exit(1);
+      }
+      if (sendError === 'not_delivered') {
+        await stopTypingViaAdmin(to);
+        console.error(`ERR_WECHAT_NOT_DELIVERED: API returned success without a message_id; treating as not delivered. Segment ${i + 1} of ${chunks.length}; ${i} earlier segment(s) were accepted by the API. Do not retry automatically. Do not tell the same recipient via WeChat; use another channel to notify the responsible person.`);
         process.exit(1);
       }
     }

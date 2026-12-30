@@ -77,7 +77,7 @@ console.log('Test 1: media send uploads to the configured CDN base');
       // No upload_full_url: forces the URL to be built from the client's cdnBaseUrl.
       res.end(JSON.stringify({ ret: 0, upload_param: 'stub-upload-param' }));
     } else {
-      res.end(JSON.stringify({ ret: 0 }));
+      res.end(JSON.stringify({ ret: 0, message_id: 123 }));
     }
   });
 

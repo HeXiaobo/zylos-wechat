@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { GENERIC_REJECT_REPLY, c4ReceiveSupportsOption, sendToC4 } from './bridge.js';
 import { sessionGroupFromEndpoint } from './session-group.js';
+import { getSendResultError } from './send-result.js';
 
 /**
  * Deliver one inbound WeChat message to Core and handle the outcome.
@@ -64,8 +65,11 @@ export async function sendTextNotice({ client, toUserId, contextToken, text, log
       context_token: contextToken,
       item_list: [{ type: 1, text_item: { text } }],
     });
-    if (resp?.ret !== undefined && resp.ret !== 0) {
+    const sendError = getSendResultError(resp);
+    if (sendError === 'api') {
       logger?.warn?.(`notice to ${toUserId} failed: ret=${resp.ret} errcode=${resp.errcode}`);
+    } else if (sendError === 'not_delivered') {
+      logger?.warn?.('WeChat notice was accepted without a message_id; treating as not delivered.');
     }
   } catch (err) {
     logger?.warn?.(`notice to ${toUserId} failed:`, err.message);

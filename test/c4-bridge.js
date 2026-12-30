@@ -200,7 +200,7 @@ test('sendTextNotice sends a text reply with the context token and never throws'
   const sent = [];
   const warnings = [];
   const logger = { warn: (...args) => warnings.push(args.join(' ')) };
-  const client = { sendMessage: async (msg) => { sent.push(msg); return { ret: 0 }; } };
+  const client = { sendMessage: async (msg) => { sent.push(msg); return { ret: 0, message_id: 123 }; } };
   await sendTextNotice({ client, toUserId: 'u@im.wechat', contextToken: 'ctx', text: 'hello', logger });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to_user_id, 'u@im.wechat');
