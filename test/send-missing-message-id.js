@@ -36,7 +36,8 @@ async function runSend(responseList, text, { media = false } = {}) {
   const api = await serverFor(responseList);
   const data = mkdtempSync(join(tmpdir(), 'wechat-no-msgid-'));
   mkdirSync(join(data, 'accounts'), { recursive: true });
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ admin: { enabled: false }, wechat: { apiBase: `http://127.0.0.1:${api.port}`, cdnBaseUrl: `http://127.0.0.1:${api.port}/c2c` } }));
+  writeFileSync(join(data, 'config.json'), JSON.stringify({ admin: { enabled: false, host: '127.0.0.1', port: api.port }, wechat: { apiBase: `http://127.0.0.1:${api.port}`, cdnBaseUrl: `http://127.0.0.1:${api.port}/c2c` } }));
+  writeFileSync(join(data, '.admin-token'), 'admin-stub');
   const { AccountStore } = await import('../src/lib/account-store.js');
   const store = new AccountStore(data);
   await store.init();
@@ -54,7 +55,7 @@ async function runSend(responseList, text, { media = false } = {}) {
     child.on('close', (status) => resolve({ status, stdout, stderr }));
   });
   await new Promise((resolve) => api.server.close(resolve));
-  return { ...result, count: api.requests.filter((r) => r.url === '/ilink/bot/sendmessage').length };
+  return { ...result, count: api.requests.filter((r) => r.url === '/ilink/bot/sendmessage').length, typingStops: api.requests.filter((r) => r.url === '/v1/typing/stop').length };
 }
 
 for (const media of [null, 'image', 'file', 'video']) {
@@ -68,6 +69,7 @@ for (const media of [null, 'image', 'file']) {
     const secretBody = 'body-secret';
     const r = await runSend([response], media ? 'unused' : secretBody, media ? { media } : {});
     check(r.status === 1 && r.stderr.includes('ERR_WECHAT_NOT_DELIVERED:') && !r.stdout.includes('OK') && r.count === 1, `${media || 'text'} missing id stops after one request`, `${r.status} count=${r.count} ${r.stderr}`);
+    check(r.typingStops === 1, `${media || 'text'} missing id still stops the typing indicator`, `stops=${r.typingStops}`);
     check(!/body-secret|token-secret|context-secret|recipient-secret/.test(r.stderr), 'not delivered error omits body and credentials/recipient');
   }
 }

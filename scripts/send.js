@@ -200,6 +200,7 @@ async function main() {
       process.exit(1);
     }
     if (sendError === 'not_delivered') {
+      await stopTypingViaAdmin(to);
       console.error('ERR_WECHAT_NOT_DELIVERED: API returned success without a message_id; treating as not delivered. Segment 1 of 1. Do not retry automatically. Do not tell the same recipient via WeChat; use another channel to notify the responsible person.');
       process.exit(1);
     }
@@ -228,6 +229,7 @@ async function main() {
         process.exit(1);
       }
       if (sendError === 'not_delivered') {
+        await stopTypingViaAdmin(to);
         console.error(`ERR_WECHAT_NOT_DELIVERED: API returned success without a message_id; treating as not delivered. Segment ${i + 1} of ${chunks.length}; ${i} earlier segment(s) were accepted by the API. Do not retry automatically. Do not tell the same recipient via WeChat; use another channel to notify the responsible person.`);
         process.exit(1);
       }
