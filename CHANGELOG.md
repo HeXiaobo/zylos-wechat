@@ -2,11 +2,11 @@
 
 All notable changes to zylos-wechat will be documented in this file.
 
-## [Unreleased]
+## [0.4.102] - 2026-12-30
 
 ### Fixed
 - Outbound WeChat sends without a `message_id` are reported as not delivered;
-  text sends stop before sending later segments, and inbound notices only log a warning.
+  text sends stop before sending later segments, and inbound notices only log a warning (#4).
 
 ## [0.4.101] - 2026-12-25
 
