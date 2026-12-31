@@ -42,6 +42,8 @@ function buildClientVersion(version) {
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com';
 const DEFAULT_CDN_URL = 'https://novac2c.cdn.weixin.qq.com/c2c';
+// Keep the leading dot: it makes endsWith() match whole domain labels only.
+const TRUSTED_CDN_SUFFIXES = ['.weixin.qq.com', '.cdn.wechat.com'];
 
 const TIMEOUT_LONGPOLL = 35_000;
 const TIMEOUT_REGULAR = 15_000;
@@ -62,6 +64,7 @@ const CDN_ERROR_DETAIL_MAX_LEN = 200;
  * `upload_full_url` is chosen by the server and we POST the encrypted file to it, so pin
  * it to HTTPS on the configured CDN host. Other `weixin.qq.com` hosts are allowed so a
  * server-side CDN migration does not break uploads the way the upload_param removal did.
+ * `cdn.wechat.com` is Tencent's CDN domain for accounts served outside mainland China.
  * @param {string} rawUrl
  * @param {string} cdnBaseUrl
  * @returns {string} the validated URL
@@ -80,9 +83,9 @@ function assertTrustedCdnUrl(rawUrl, cdnBaseUrl) {
   try {
     expectedHost = new URL(cdnBaseUrl).host;
   } catch {
-    // fall through to the weixin.qq.com check
+    // fall through to the trusted suffix check
   }
-  if (url.host !== expectedHost && !url.host.endsWith('.weixin.qq.com')) {
+  if (url.host !== expectedHost && !TRUSTED_CDN_SUFFIXES.some((suffix) => url.host.endsWith(suffix))) {
     throw new ApiError(`CDN upload: refusing untrusted upload host ${url.host}`, 0);
   }
   return url.href;
