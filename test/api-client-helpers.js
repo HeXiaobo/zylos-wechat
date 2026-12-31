@@ -103,6 +103,40 @@ console.log('Test 6: cdnUpload pins the server-supplied upload URL');
     (await rejectedWith('https://novac2c.cdn.weixin.qq.com.evil.com/x'))?.includes('untrusted upload host'),
     'suffix-lookalike host rejected',
   );
+  for (const host of [
+    'novac2c.cdn.wechat.com.evil.com',
+    'evilcdn.wechat.com',
+    'novac2c.cdn.evilwechat.com',
+    'pay.wechat.com',
+  ]) {
+    assert(
+      (await rejectedWith(`https://${host}/x`))?.includes('untrusted upload host'),
+      `${host} rejected`,
+    );
+  }
+
+  // Trusted hosts must reach fetch; stub it so no network is involved.
+  const realFetch = globalThis.fetch;
+  const requested = [];
+  globalThis.fetch = async (url) => {
+    requested.push(String(url));
+    throw new Error('stubbed fetch');
+  };
+  try {
+    for (const url of [
+      'https://novac2c.cdn.wechat.com/c2c/upload',
+      'https://novac2c.cdn.weixin.qq.com/c2c/upload',
+    ]) {
+      requested.length = 0;
+      const message = await rejectedWith(url);
+      assert(
+        requested[0] === url && !message?.includes('untrusted upload host'),
+        `${new URL(url).host} accepted`,
+      );
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   assert(
     (await rejectedWith(null))?.includes('no upload URL'),
     'missing both URL and param rejected',
